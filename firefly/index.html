@@ -1,0 +1,815 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Firefly lanterns</title>
+<meta name="claude:search" content="A small arcade game set in a dark forest. The player steers a firefly with arrow keys, mouse or touch, collects a trail of sparks and carries them to paper lanterns, lighting all seven before dawn while bats bite the trail. Night-green woodland, coral lanterns, 90-second rounds, best score kept. Similar to snake and collect-and-deliver games.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c2a2b'/%3E%3Cellipse cx='16' cy='16' rx='9' ry='10' fill='%23ff7352'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Yusei+Magic&family=Zen+Maru+Gothic:wght@500;700&display=swap">
+<style>
+:root {
+  color-scheme: dark;
+  --night: #0c2a2b;
+  --bark: #071b1d;
+  --paper: #fff1dc;
+  --muted: #b5cdc3;
+  --coral: #ff7352;
+  --spark: #e9ff8f;
+}
+*, ::before, ::after { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--bark);
+  color: var(--paper);
+  font: 500 1rem/1.5 "Zen Maru Gothic", ui-rounded, system-ui, sans-serif;
+}
+[hidden] { display: none !important; }
+
+header {
+  display: flex;
+  align-items: center;
+  gap: clamp(.6rem, 2.5vw, 1.75rem);
+  padding: .4rem clamp(.75rem, 2vw, 1.5rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.night { flex: 1; min-width: 0; display: flex; align-items: center; gap: .6rem; }
+.night progress {
+  flex: 1; min-width: 0; height: .6rem;
+  appearance: none; border: 0; border-radius: 1rem; overflow: hidden;
+  background: #28494a;
+}
+.night progress::-webkit-progress-bar { background: #28494a; }
+.night progress::-webkit-progress-value { background: var(--spark); }
+.night progress::-moz-progress-bar { background: var(--spark); }
+.night.late progress::-webkit-progress-value { background: var(--coral); }
+.night.late progress::-moz-progress-bar { background: var(--coral); }
+
+button {
+  font: inherit; font-weight: 700; color: inherit;
+  min-width: 2.75rem; min-height: 2.75rem;
+  border: 0; border-radius: .8rem; background: #1b3f40; cursor: pointer;
+}
+button:hover { background: #28585a; }
+button:active { translate: 0 1px; }
+:focus-visible { outline: 3px solid var(--spark); outline-offset: 2px; }
+header button { display: grid; place-items: center; }
+header svg { width: 1.35rem; height: 1.35rem; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+#sound[aria-pressed="false"] .waves, #sound[aria-pressed="true"] .cross { display: none; }
+
+main { position: relative; min-height: 0; }
+canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
+canvas:focus-visible { outline: 2px solid #e9ff8f55; outline-offset: -2px; }
+
+#panel {
+  position: absolute; inset: 0; margin: auto;
+  width: min(27rem, 100% - 2rem); height: fit-content; max-height: calc(100% - 1.5rem);
+  overflow-y: auto;
+  padding: clamp(1.1rem, 4vw, 2rem);
+  border-radius: 1.6rem;
+  background: rgb(7 27 29 / .93);
+  text-align: center;
+}
+h1, h2 { margin: 0; font: 400 clamp(2.1rem, 1.5rem + 3vw, 3.1rem)/1.05 "Yusei Magic", ui-rounded, system-ui, sans-serif; text-wrap: balance; }
+#lead { margin: .7rem 0 1rem; text-wrap: pretty; }
+#rules { margin: 0 0 1.2rem; padding: 0; list-style: none; display: grid; gap: .55rem; text-align: start; line-height: 1.35; }
+#rules li { display: grid; grid-template-columns: 2.5rem 1fr; align-items: center; gap: .7rem; }
+#rules svg { width: 2.5rem; height: 2.5rem; }
+#total { margin: 0; font: 400 3.4rem/1.1 "Yusei Magic", ui-rounded, system-ui, sans-serif; color: var(--spark); }
+#best { margin: 0 0 1.1rem; color: var(--muted); }
+#go { width: 100%; padding: .7rem 1.2rem; font-size: 1.15rem; background: var(--coral); color: #2a0d08; }
+#go:hover { background: #ff8c70; }
+#keys { margin: .9rem 0 0; color: var(--muted); font-size: .9rem; text-wrap: balance; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 30rem) { .word { display: none; } }
+@media (max-height: 30rem) { #rules { gap: .1rem; } #lead { margin: .3rem 0; } #keys { display: none; } }
+</style>
+</head>
+<body>
+<header>
+  <span><span id="lit">0 / 7</span> <span class="word">lanterns</span><span class="sr"> lit</span></span>
+  <div class="night" id="night"><span class="word">Dawn in</span><progress id="time" max="90" value="90" aria-label="Night left"></progress><span id="secs">90s</span></div>
+  <span><span class="word">Score</span> <span id="score">0</span></span>
+  <button id="sound" type="button" aria-pressed="true" aria-label="Sound"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.500z"/><path class="waves" d="M15.5 9a4.5 4.5 0 0 1 0 6M18.5 6.500a8 8 0 0 1 0 11"/><path class="cross" d="m16 9.5 5 5m0-5-5 5"/></svg></button>
+  <button id="pause" type="button" aria-label="Pause" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 6v12M15.5 6v12"/></svg></button>
+</header>
+<main>
+  <canvas id="view" tabindex="-1" role="img" aria-label="A forest at night. Your firefly gathers sparks and carries them to paper lanterns while bats hunt the trail."></canvas>
+  <section id="panel" aria-labelledby="title">
+    <h1 id="title">Firefly lanterns</h1>
+    <p id="lead">Light all seven lanterns before the sun comes up.</p>
+    <ul id="rules">
+      <li><svg viewBox="0 0 40 40" aria-hidden="true"><g fill="#e9ff8f"><circle cx="8" cy="27" r="3.5"/><circle cx="17" cy="22" r="4.5"/><circle cx="29" cy="15" r="7"/></g></svg><span>Fly through sparks to collect a trail.</span></li>
+      <li><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 2v6" stroke="#fff1dc" stroke-width="2"/><ellipse cx="20" cy="21" rx="13" ry="13" fill="#ff7352"/><path d="M14 8h12M14 34h12" stroke="#fff1dc" stroke-width="3"/></svg><span>Visit a lantern to pour them in. Bigger loads score more.</span></li>
+      <li><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 15c3-7 10-8 18-5-3 3-3 6-3 10-4-2-7-1-9 3-2 0-4 2-6 6-2-4-4-6-6-6-2-4-5-5-9-3 0-4 0-7-3-10 8-3 15-2 18 5z" fill="#c48be0"/></svg><span>Bats bite your trail. Lit lanterns keep them away.</span></li>
+    </ul>
+    <p id="total" hidden></p>
+    <p id="best" hidden></p>
+    <button id="go" type="button">Start flying</button>
+    <p id="keys">Arrow keys or WASD, hold the mouse, or drag a finger. P pauses.</p>
+  </section>
+  <p id="say" class="sr" role="status"></p>
+</main>
+
+<script>
+'use strict';
+
+// ---------- Tuning ----------
+const NIGHT = 90;                          // seconds in a round
+const NEEDS = [3, 3, 4, 4, 5, 5, 6];       // sparks each lantern takes
+const SPARKS = 13;                         // loose sparks kept in the forest
+const BATS_AT = [0, 0, 25, 50];            // when each bat joins (seconds in)
+const SMALL_WORLD = 700000;                // phone-sized forests get one bat fewer
+const FLY_SPEED = 275, BAT_WANDER = 115, BAT_CHASE = 190;
+const LINK = 21;                           // gap between sparks on the trail
+const POUR_RANGE = 64, SAFE_RANGE = 125, BAT_SIGHT = 240;
+const STEP = 1 / 60;
+
+// ---------- Helpers ----------
+const $ = id => document.getElementById(id);
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const canvas = $('view'), ctx = canvas.getContext('2d');
+
+// ---------- State ----------
+let mode = 'title';                        // title | playing | paused | over
+let W = 1200, H = 750, scale = 1;          // world size in game units
+let clock = 0, best = 0;
+let game = null;
+try { best = Number(localStorage.getItem('firefly-best')) || 0; } catch { /* storage blocked */ }
+
+function newGame() {
+  game = {
+    left: NIGHT, score: 0, streak: 0, pourWait: 0, won: false,
+    fly: { x: W / 2, y: H * .6, vx: 0, vy: 0, face: 1 },
+    trail: [], sparks: [], lanterns: [], bats: [], bits: [], notes: [],
+  };
+  let gap = 230;
+  for (const need of NEEDS) {
+    let spot, tries = 0;
+    do {
+      spot = { x: rand(75, W - 75), y: rand(125, H - 110) };
+      if (++tries % 60 === 0) gap *= .92;
+    } while (game.lanterns.some(l => dist(l, spot) < gap) || dist(spot, game.fly) < 110);
+    game.lanterns.push({ ...spot, need, got: 0, glow: 0, sway: rand(0, 6) });
+  }
+  while (game.sparks.length < SPARKS) addSpark();
+  BATS_AT.forEach(at => { if (!at) addBat(); });
+}
+
+function addSpark(from) {
+  const g = game;
+  if (from) {
+    const a = rand(0, Math.PI * 2), v = rand(90, 200);
+    g.sparks.push({ x: from.x, y: from.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, wait: .7, seed: rand(0, 9) });
+    return;
+  }
+  let spot, tries = 0;
+  do spot = { x: rand(35, W - 35), y: rand(60, H - 40) };
+  while (++tries < 40 && (dist(spot, g.fly) < 130 || g.lanterns.some(l => dist(l, spot) < 80) || g.sparks.some(s => dist(s, spot) < 70)));
+  g.sparks.push({ ...spot, vx: 0, vy: 0, wait: 0, seed: rand(0, 9) });
+}
+
+function addBat() {
+  const left = Math.random() < .5;
+  game.bats.push({ x: left ? -40 : W + 40, y: rand(60, H * .5), vx: 0, vy: 0, full: 1.5, goal: null, seed: rand(0, 9), hunting: false });
+}
+
+// ---------- Input ----------
+const held = new Set();
+const KEYS = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'u', KeyW: 'u', ArrowDown: 'd', KeyS: 'd' };
+const pointer = { id: null, touch: false, x: 0, y: 0, sx: 0, sy: 0 };
+
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((e.code === 'KeyP' || e.code === 'Escape') && !e.repeat) {
+    if (mode === 'playing') pause(); else if (mode === 'paused') resume();
+    return;
+  }
+  if (KEYS[e.code] && mode === 'playing') { held.add(e.code); e.preventDefault(); }
+});
+addEventListener('keyup', e => held.delete(e.code));
+
+const toWorld = e => {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale };
+};
+canvas.addEventListener('pointerdown', e => {
+  if (mode !== 'playing' || pointer.id !== null) return;
+  const p = toWorld(e);
+  Object.assign(pointer, { id: e.pointerId, touch: e.pointerType !== 'mouse', x: p.x, y: p.y, sx: p.x, sy: p.y });
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', e => {
+  if (e.pointerId === pointer.id) Object.assign(pointer, toWorld(e));
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
+  canvas.addEventListener(type, e => { if (e.pointerId === pointer.id) pointer.id = null; });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+function releaseInput() { held.clear(); pointer.id = null; }
+
+// Returns a direction with length 0 to 1.
+function steer() {
+  const on = new Set([...held].map(code => KEYS[code]));
+  let x = on.has('r') - on.has('l'), y = on.has('d') - on.has('u');
+  if (!x && !y && pointer.id !== null) {
+    if (pointer.touch) {
+      // Floating stick: direction from where the finger landed, so it never covers the firefly.
+      const reach = 48 / scale;
+      x = (pointer.x - pointer.sx) / reach;
+      y = (pointer.y - pointer.sy) / reach;
+      const over = Math.hypot(x, y);
+      if (over > 1) {                      // the stick's base trails the finger
+        pointer.sx = pointer.x - x / over * reach;
+        pointer.sy = pointer.y - y / over * reach;
+      }
+    } else {
+      x = (pointer.x - game.fly.x) / 60;
+      y = (pointer.y - game.fly.y) / 60;
+    }
+  }
+  const len = Math.hypot(x, y);
+  return len > 1 ? { x: x / len, y: y / len } : { x, y };
+}
+
+// ---------- Sound ----------
+let audio = null, soundOn = true;
+try { soundOn = localStorage.getItem('firefly-sound') !== 'off'; } catch { /* storage blocked */ }
+function tone(freq, length = .16, type = 'sine', volume = .09, slide = 1, delay = 0) {
+  if (!soundOn || !audio) return;
+  const t = audio.currentTime + delay, o = audio.createOscillator(), g = audio.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  o.frequency.exponentialRampToValueAtTime(freq * slide, t + length);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(volume, t + .012);
+  g.gain.exponentialRampToValueAtTime(.0001, t + length);
+  o.connect(g).connect(audio.destination);
+  o.start(t);
+  o.stop(t + length + .02);
+}
+const SCALE = [0, 2, 4, 7, 9];
+const note = n => 330 * 2 ** ((SCALE[n % 5] + 12 * Math.floor(n / 5)) / 12);
+
+// ---------- Rules ----------
+function update(dt) {
+  const g = game, f = g.fly;
+  const before = NIGHT - g.left;
+  g.left = Math.max(0, g.left - dt);
+  const now = NIGHT - g.left;
+  const bats = W * H < SMALL_WORLD ? BATS_AT.slice(0, -1) : BATS_AT;
+  for (const at of bats) if (at > before && at <= now) addBat();
+
+  // Firefly
+  const s = steer(), ease = 1 - Math.exp(-9 * dt);
+  f.vx += (s.x * FLY_SPEED - f.vx) * ease;
+  f.vy += (s.y * FLY_SPEED - f.vy) * ease;
+  f.x = clamp(f.x + f.vx * dt, 18, W - 18);
+  f.y = clamp(f.y + f.vy * dt, 18, H - 18);
+  if (Math.abs(f.vx) > 15) f.face = Math.sign(f.vx);
+
+  // Trail: each spark is pulled along by the one ahead
+  let ahead = f;
+  for (const t of g.trail) {
+    const d = dist(t, ahead);
+    if (d > LINK) {
+      const k = (d - LINK) / d * Math.min(1, dt * 22);
+      t.x += (ahead.x - t.x) * k;
+      t.y += (ahead.y - t.y) * k;
+    }
+    ahead = t;
+  }
+
+  // Loose sparks
+  g.sparks = g.sparks.filter(p => {
+    p.wait -= dt;
+    p.x = clamp(p.x + p.vx * dt, 25, W - 25);
+    p.y = clamp(p.y + p.vy * dt, 25, H - 25);
+    p.vx *= 1 - 3 * dt;
+    p.vy *= 1 - 3 * dt;
+    if (p.wait > 0 || dist(p, f) > 32) return true;
+    g.trail.push({ x: p.x, y: p.y });
+    tone(note(Math.min(g.trail.length, 14)), .14);
+    return false;
+  });
+  while (g.sparks.length < SPARKS) addSpark();
+
+  pour(dt);
+  for (const b of g.bats) moveBat(b, dt);
+
+  if (g.lanterns.every(l => l.got === l.need)) finish(true);
+  else if (g.left <= 0) finish(false);
+}
+
+function pour(dt) {
+  const g = game;
+  const lamp = g.lanterns.find(l => l.got < l.need && dist(l, g.fly) < POUR_RANGE);
+  g.pourWait -= dt;
+  if (!lamp || !g.trail.length) {
+    if (g.pourWait < -.35) g.streak = 0;
+    return;
+  }
+  if (g.pourWait > 0) return;
+  g.pourWait = .085;
+  const from = g.trail.pop();
+  lamp.got++;
+  g.streak++;
+  const points = 10 * g.streak;
+  g.score += points;
+  g.bits.push({ x: from.x, y: from.y, to: lamp, life: .25, max: .25 });
+  g.notes.push({ x: lamp.x, y: lamp.y - 52, text: '+' + points, life: .8 });
+  if (g.notes.length > 6) g.notes.shift();
+  tone(note(g.streak + 4), .2, 'triangle', .08);
+  if (lamp.got === lamp.need) {
+    [0, 2, 4].forEach((n, i) => tone(note(n + 5), .5, 'triangle', .08, 1, i * .07));
+    burst(lamp, 16, '#ffb08a');
+    const lit = g.lanterns.filter(l => l.got === l.need).length;
+    $('say').textContent = `${lit} of ${NEEDS.length} lanterns lit`;
+  }
+}
+
+function moveBat(b, dt) {
+  const g = game;
+  b.full -= dt;
+  const safe = p => g.lanterns.some(l => l.got === l.need && dist(l, p) < SAFE_RANGE);
+  let prey = null, near = BAT_SIGHT;
+  if (b.full <= 0)
+    for (const t of g.trail) {
+      const d = dist(t, b);
+      if (d < near && !safe(t)) { near = d; prey = t; }
+    }
+  if (prey && !b.hunting) tone(1500, .09, 'square', .018, .7);
+  b.hunting = !!prey;
+  if (!prey && (!b.goal || dist(b.goal, b) < 40)) b.goal = { x: rand(40, W - 40), y: rand(40, H - 60) };
+  const aim = prey || b.goal, d = dist(aim, b) || 1, speed = prey ? BAT_CHASE : BAT_WANDER;
+  let ax = (aim.x - b.x) / d * speed, ay = (aim.y - b.y) / d * speed;
+  for (const l of g.lanterns) {
+    const away = dist(l, b);
+    if (l.got === l.need && away < SAFE_RANGE) {
+      const push = 420 * (1 - away / SAFE_RANGE) / (away || 1);
+      ax += (b.x - l.x) * push;
+      ay += (b.y - l.y) * push;
+      if (!prey) b.goal = null;
+    }
+  }
+  for (const o of g.bats) {
+    const apart = dist(o, b);
+    if (o !== b && apart < 70) { ax += (b.x - o.x) * 2; ay += (b.y - o.y) * 2; }
+  }
+  const ease = 1 - Math.exp(-4 * dt);
+  b.vx += (ax - b.vx) * ease;
+  b.vy += (ay - b.vy) * ease;
+  b.x += b.vx * dt;
+  b.y += b.vy * dt;
+
+  if (b.full > 0 || !g.trail.length) return;
+  let bite = dist(b, g.fly) < 26 ? 0 : g.trail.findIndex(t => dist(b, t) < 21);
+  if (bite < 0) return;
+  const lost = g.trail.splice(bite);
+  lost.forEach(addSpark);
+  burst(lost[0], 8, '#e3b3f7');
+  g.notes.push({ x: lost[0].x, y: lost[0].y - 24, text: '−' + lost.length, life: .8, bad: true });
+  b.full = 3;
+  b.goal = null;
+  tone(260, .28, 'sawtooth', .05, .45);
+}
+
+function burst(at, count, color) {
+  if (calm.matches) return;
+  for (let i = 0; i < count; i++) {
+    const a = rand(0, Math.PI * 2), v = rand(40, 170), life = rand(.4, .9);
+    game.bits.push({ x: at.x, y: at.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life, max: life, color });
+  }
+}
+
+// Purely visual changes, also run on the title and end screens.
+function animate(dt) {
+  clock += dt;
+  const g = game;
+  for (const l of g.lanterns) l.glow += (l.got / l.need - l.glow) * Math.min(1, dt * 7);
+  for (const p of g.bits) {
+    p.life -= dt;
+    if (p.to) {
+      const k = Math.min(1, dt * 14);
+      p.x += (p.to.x - p.x) * k;
+      p.y += (p.to.y - p.y) * k;
+    } else { p.x += p.vx * dt; p.y += p.vy * dt; }
+  }
+  g.bits = g.bits.filter(p => p.life > 0);
+  for (const n of g.notes) { n.life -= dt; n.y -= 34 * dt; }
+  g.notes = g.notes.filter(n => n.life > 0);
+}
+
+// ---------- Rounds ----------
+function show(title, lead, button) {
+  $('title').textContent = title;
+  $('lead').textContent = lead;
+  $('go').textContent = button;
+  $('panel').hidden = false;
+  $('pause').disabled = true;
+  $('go').focus();
+}
+function play() {
+  $('panel').hidden = true;
+  $('pause').disabled = false;
+  releaseInput();
+  mode = 'playing';
+  canvas.focus();
+  try {
+    audio ??= new AudioContext();
+    audio.resume();
+  } catch { audio = null; }
+}
+function start() {
+  newGame();
+  $('rules').hidden = $('keys').hidden = $('total').hidden = $('best').hidden = true;
+  $('say').textContent = 'Round started';
+  play();
+}
+function pause() {
+  if (mode !== 'playing') return;
+  mode = 'paused';
+  releaseInput();
+  $('keys').hidden = false;
+  show('Paused', 'The night will wait for you.', 'Keep flying');
+}
+function resume() { $('keys').hidden = true; play(); }
+
+function finish(won) {
+  const g = game, lit = g.lanterns.filter(l => l.got === l.need).length;
+  mode = 'over';
+  g.won = won;
+  releaseInput();
+  const spare = Math.ceil(g.left);
+  if (won) g.score += spare * 10;
+  const record = g.score > best;
+  if (record) {
+    best = g.score;
+    try { localStorage.setItem('firefly-best', best); } catch { /* storage blocked */ }
+  }
+  $('total').textContent = g.score.toLocaleString();
+  $('best').textContent = record ? 'New best score' : `Best ${best.toLocaleString()}`;
+  $('total').hidden = $('best').hidden = false;
+  if (won) {
+    [0, 2, 4, 5, 7].forEach((n, i) => tone(note(n + 3), .7, 'triangle', .08, 1, i * .12));
+    show('Every lantern lit', `You finished with ${spare} ${spare === 1 ? 'second' : 'seconds'} of night left, worth ${spare * 10} extra points.`, 'Play again');
+  } else {
+    [4, 2, 0].forEach((n, i) => tone(note(n), .5, 'sine', .08, 1, i * .16));
+    show('Dawn broke first', `You lit ${lit} of ${NEEDS.length} lanterns before the sun came up.`, 'Try again');
+  }
+  $('say').textContent = `${$('title').textContent}. Score ${g.score}.`;
+}
+
+$('go').addEventListener('click', () => (mode === 'paused' ? resume() : start()));
+$('pause').addEventListener('click', pause);
+$('sound').addEventListener('click', () => {
+  soundOn = !soundOn;
+  $('sound').setAttribute('aria-pressed', soundOn);
+  try { localStorage.setItem('firefly-sound', soundOn ? 'on' : 'off'); } catch { /* storage blocked */ }
+  if (mode === 'playing') canvas.focus();
+});
+$('sound').setAttribute('aria-pressed', soundOn);
+addEventListener('blur', pause);
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+// ---------- Drawing ----------
+const layer = () => document.createElement('canvas');
+const nightScene = layer(), dawnScene = layer();
+
+// Seeded, so the forest keeps its shape when the window is resized.
+function seeded(n) { return () => (n = n * 16807 % 2147483647) / 2147483647; }
+
+function paintForest(target, c, dawn) {
+  target.width = canvas.width;
+  target.height = canvas.height;
+  const p = target.getContext('2d'), r = seeded(77);
+  p.scale(canvas.width / W, canvas.height / H);
+  const fade = (y0, y1, ...stops) => {
+    const g = p.createLinearGradient(0, y0, 0, y1);
+    stops.forEach((s, i) => g.addColorStop(i / (stops.length - 1), s));
+    return g;
+  };
+  p.fillStyle = fade(0, H * .8, ...c.sky);
+  p.fillRect(0, 0, W, H);
+
+  p.fillStyle = c.star;
+  for (let i = 0; i < 70; i++) {
+    p.globalAlpha = r() * .7 + .1;
+    p.beginPath();
+    p.arc(r() * W, r() * H * .5, r() * 1.5 + .5, 0, 7);
+    p.fill();
+  }
+  p.globalAlpha = 1;
+
+  // Moon at night, low sun at dawn
+  const size = Math.min(W, H) * .11, mx = W * .76, my = dawn ? H * .56 : H * .2;
+  const halo = p.createRadialGradient(mx, my, size * .8, mx, my, size * 4);
+  halo.addColorStop(0, c.halo);
+  halo.addColorStop(1, 'transparent');
+  p.fillStyle = halo;
+  p.fillRect(0, 0, W, H);
+  p.fillStyle = c.orb;
+  p.beginPath(); p.arc(mx, my, size, 0, 7); p.fill();
+  if (!dawn) {
+    p.fillStyle = c.crater;
+    for (const [x, y, k] of [[-.35, -.2, .22], [.25, .3, .3], [.35, -.4, .13], [-.3, .45, .12]]) {
+      p.beginPath(); p.arc(mx + x * size, my + y * size, k * size, 0, 7); p.fill();
+    }
+  }
+
+  // Hills, each with its own row of trees
+  c.hills.forEach((color, i) => {
+    const base = H * (.6 + i * .1), swell = 34 - i * 6, turn = i * 2.1 + 1;
+    const top = x => base + Math.sin(x / W * 5 + turn) * swell + Math.sin(x / W * 11 + turn) * swell * .3;
+    p.fillStyle = fade(base - 200, H, color[0], color[1]);
+    p.beginPath();
+    p.moveTo(0, H);
+    for (let x = 0; x <= W + 20; x += 20) p.lineTo(x, top(x));
+    p.lineTo(W + 20, H);
+    p.fill();
+    for (let x = r() * 40; x < W; x += (55 + r() * 80) * (1 + i * .35)) {
+      const tall = (60 + r() * 70) * (1 + i * .35), wide = tall * (.3 + r() * .14), y = top(x) + 8;
+      if (r() < .5) {                      // fir
+        p.beginPath();
+        p.moveTo(x, y - tall);
+        for (let k = 1; k <= 4; k++) {
+          const w = wide * k / 4, ty = y - tall + tall * .23 * k;
+          p.quadraticCurveTo(x + w * .4, ty - 5, x + w, ty);
+          p.lineTo(x + w * .5, ty);
+        }
+        p.lineTo(x - wide * .5, y - tall * .08);
+        for (let k = 4; k >= 1; k--) {
+          const w = wide * k / 4, ty = y - tall + tall * .23 * k;
+          p.lineTo(x - w, ty);
+          p.quadraticCurveTo(x - w * .4, ty - 5, x - w * .3, ty - tall * .16);
+        }
+        p.fill();
+        p.fillRect(x - 3, y - tall * .12, 6, tall * .2);
+      } else {                             // round tree
+        p.fillRect(x - 3 - i, y - tall * .5, 6 + i * 2, tall * .6);
+        for (const [dx, dy, k] of [[0, -.75, .8], [-.55, -.55, .62], [.55, -.57, .65], [0, -.5, .7]]) {
+          p.beginPath(); p.arc(x + dx * wide, y + dy * tall, k * wide * .8, 0, 7); p.fill();
+        }
+      }
+    }
+  });
+
+  // Pond catching the light
+  p.fillStyle = fade(H * .87, H, ...c.pond);
+  p.beginPath(); p.ellipse(W * .62, H * .95, W * .36, H * .052, 0, 0, 7); p.fill();
+  p.fillStyle = c.orb;
+  for (let i = 0; i < 6; i++) {
+    p.globalAlpha = .34 - i * .045;
+    p.beginPath(); p.ellipse(W * .72 + Math.sin(i * 2) * 8, H * (.918 + i * .012), size * (.7 - i * .06), 2, 0, 0, 7); p.fill();
+  }
+  p.globalAlpha = 1;
+
+  // Grass in front, leaves overhead
+  p.strokeStyle = p.fillStyle = c.front;
+  p.lineWidth = 3.5;
+  p.lineCap = 'round';
+  for (let x = 0; x < W; x += 9) {
+    const h = 14 + r() * 30;
+    p.beginPath(); p.moveTo(x, H + 4); p.quadraticCurveTo(x, H - h * .6, x + (r() - .5) * 26, H - h); p.stroke();
+  }
+  for (let x = -20; x < W + 40; x += 24) {
+    p.beginPath(); p.ellipse(x, r() * 12 - 6, 26, 14 + r() * 16, r() - .5, 0, 7); p.fill();
+  }
+}
+
+function resize() {
+  const box = canvas.parentElement.getBoundingClientRect();
+  if (!box.width || !box.height) return;
+  const oldW = W, oldH = H, ratio = Math.min(devicePixelRatio || 1, 2);
+  scale = clamp(Math.sqrt(box.width * box.height / 900000), .7, 1.7);
+  W = box.width / scale;
+  H = box.height / scale;
+  canvas.width = Math.round(box.width * ratio);
+  canvas.height = Math.round(box.height * ratio);
+  paintForest(nightScene, {
+    sky: ['#0a2529', '#12444a', '#2f7a70'], star: '#e6fff2', halo: '#bfeccb55', orb: '#eef7d6', crater: '#d3e2b9',
+    hills: [['#1f5f5a', '#1a524f'], ['#154544', '#123c3c'], ['#0e3132', '#0b292b']],
+    pond: ['#2b6f69', '#174a4b'], front: '#071b1d',
+  }, false);
+  paintForest(dawnScene, {
+    sky: ['#3c4a78', '#b9607a', '#ffb27d'], star: '#ffffff00', halo: '#ffd59a99', orb: '#fff0bd', crater: '',
+    hills: [['#94536b', '#7f4a63'], ['#5f3b57', '#523550'], ['#38293f', '#30253a']],
+    pond: ['#e08a7c', '#8d5470'], front: '#1c1826',
+  }, true);
+  if (game) {
+    const kx = W / oldW, ky = H / oldH, g = game;
+    for (const p of [g.fly, ...g.trail, ...g.sparks, ...g.lanterns, ...g.bats, ...g.bits, ...g.notes]) { p.x *= kx; p.y *= ky; }
+    for (const b of g.bats) b.goal = null;
+  }
+}
+
+// Soft light, painted once per colour and then stamped.
+const glows = {};
+function glow(x, y, radius, rgb, alpha) {
+  let g = glows[rgb];
+  if (!g) {
+    g = glows[rgb] = layer();
+    g.width = g.height = 128;
+    const c = g.getContext('2d'), f = c.createRadialGradient(64, 64, 0, 64, 64, 64);
+    f.addColorStop(0, `rgb(${rgb} / 1)`);
+    f.addColorStop(.35, `rgb(${rgb} / .38)`);
+    f.addColorStop(1, `rgb(${rgb} / 0)`);
+    c.fillStyle = f;
+    c.fillRect(0, 0, 128, 128);
+  }
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(g, x - radius, y - radius, radius * 2, radius * 2);
+  ctx.globalAlpha = 1;
+}
+function oval(x, y, rx, ry, color, turn = 0) {
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.ellipse(x, y, rx, ry, turn, 0, 7); ctx.fill();
+}
+
+const sway = l => calm.matches ? 0 : Math.sin(clock * 1.1 + l.sway) * .035;
+function drawString(l) {
+  ctx.strokeStyle = '#06181a';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(l.x - sway(l) * 200, 0); ctx.lineTo(l.x, l.y - 34); ctx.stroke();
+}
+function drawLantern(l) {
+  const lit = l.got === l.need, swing = sway(l);
+  const warmth = lit ? l.glow : l.glow * .5;   // a part-filled lantern stays clearly dimmer
+  if (warmth > .02) glow(l.x, l.y, 60 + warmth * 75, '255 128 84', warmth * .75);
+  ctx.save();
+  ctx.translate(l.x, l.y);
+  ctx.rotate(swing);
+  // Paper body: unlit mauve underneath, coral fading in as it fills
+  oval(0, 0, 27, 29, '#8b7280');
+  ctx.globalAlpha = warmth;
+  oval(0, 0, 27, 29, '#ff7352');
+  oval(0, 4, 17, 21, '#ffa471');
+  oval(0, 8, 9, 13, '#ffe3a6');
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = lit ? '#c9432b' : '#5f4b5a';
+  ctx.lineWidth = 1.5;
+  for (const y of [-17, -6, 6, 17]) {
+    const w = 27 * Math.sqrt(1 - (y / 29) ** 2);
+    ctx.beginPath(); ctx.moveTo(-w, y); ctx.quadraticCurveTo(0, y + 5, w, y); ctx.stroke();
+  }
+  ctx.fillStyle = '#2b1a24';
+  ctx.beginPath(); ctx.roundRect(-13, -34, 26, 8, 3); ctx.roundRect(-13, 26, 26, 7, 3); ctx.fill();
+  ctx.strokeStyle = lit ? '#ff7352' : '#8b7280';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (const x of [-4, 0, 4]) { ctx.moveTo(x, 33); ctx.lineTo(x * 1.3, 44); }
+  ctx.stroke();
+  ctx.restore();
+  if (lit) return;
+  // One pip for each spark still wanted
+  const gap = 11, x0 = l.x - (l.need - 1) * gap / 2;
+  ctx.fillStyle = '#071b1dcc';
+  ctx.beginPath(); ctx.roundRect(x0 - 9, l.y + 48, (l.need - 1) * gap + 18, 16, 8); ctx.fill();
+  for (let i = 0; i < l.need; i++) {
+    if (i < l.got) oval(x0 + i * gap, l.y + 56, 4, 4, '#e9ff8f');
+    else { ctx.strokeStyle = '#b5cdc3'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x0 + i * gap, l.y + 56, 3.3, 0, 7); ctx.stroke(); }
+  }
+}
+
+function drawBat(b) {
+  const flap = Math.sin(clock * (b.hunting ? 22 : 13) + b.seed);
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  ctx.rotate(clamp(b.vx / 700, -.3, .3));
+  ctx.fillStyle = b.hunting ? '#c06be6' : '#9a6cb8';
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.scale(side, 1);
+    ctx.beginPath();
+    ctx.moveTo(4, -4);
+    ctx.quadraticCurveTo(18, -16 - flap * 12, 40, -4 - flap * 17);
+    ctx.quadraticCurveTo(33, 2 - flap * 8, 31, 10 - flap * 8);
+    ctx.quadraticCurveTo(24, 3 - flap * 4, 19, 11 - flap * 3);
+    ctx.quadraticCurveTo(12, 4, 4, 10);
+    ctx.fill();
+    ctx.beginPath(); ctx.moveTo(1, -8); ctx.lineTo(8, -19); ctx.lineTo(10, -5); ctx.fill();
+    ctx.restore();
+  }
+  oval(0, 1, 10, 13, '#4a2b5c');
+  oval(-4, -3, 3, b.hunting ? 3.5 : 2.5, '#fff1dc');
+  oval(4, -3, 3, b.hunting ? 3.5 : 2.5, '#fff1dc');
+  oval(-3.5, -2.5, 1.3, 1.6, '#20102a');
+  oval(4.5, -2.5, 1.3, 1.6, '#20102a');
+  ctx.fillStyle = '#fff1dc';
+  ctx.beginPath(); ctx.moveTo(-4, 4); ctx.lineTo(-2, 8); ctx.lineTo(0, 4); ctx.lineTo(2, 8); ctx.lineTo(4, 4); ctx.fill();
+  ctx.restore();
+}
+
+function drawFly(f) {
+  const hum = calm.matches ? 0 : Math.sin(clock * 5) * 2, beat = Math.sin(clock * 45);
+  glow(f.x, f.y, 78, '222 255 120', .8);
+  ctx.save();
+  ctx.translate(f.x, f.y + hum);
+  ctx.scale(f.face, 1);
+  ctx.rotate(clamp(f.vy / 900, -.3, .3));
+  oval(-9, 3, 12, 9, '#f4ffb0', -.2);                          // lamp
+  oval(-11, 4, 7, 5, '#ffffff', -.2);
+  oval(4, -1, 9, 8, '#2c3a22');                                // body
+  oval(12, -3, 7.5, 7, '#3b4d2b');                           // head
+  oval(14.5, -4, 2.8, 3.4, '#fff1dc');
+  oval(15.5, -4, 1.4, 1.9, '#0b1a12');
+  ctx.strokeStyle = '#2c3a22';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.moveTo(13, -9); ctx.quadraticCurveTo(15, -17, 21, -17); ctx.moveTo(10, -9); ctx.quadraticCurveTo(9, -18, 14, -21); ctx.stroke();
+  ctx.globalAlpha = .75;
+  oval(-3, -13, 6, 13, '#e4fff0', -.7 + beat * .25);
+  oval(4, -13, 5, 11, '#e4fff0', -.1 + beat * .25);
+  ctx.restore();
+}
+
+function draw() {
+  const g = game, k = canvas.width / W;
+  const late = mode === 'title' ? 0 : 1 - g.left / NIGHT;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(nightScene, 0, 0);
+  const dawn = mode === 'over' && !g.won ? 1 : late ** 3 * .6;
+  if (dawn > .005) { ctx.globalAlpha = dawn; ctx.drawImage(dawnScene, 0, 0); ctx.globalAlpha = 1; }
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+
+  g.lanterns.forEach(drawString);           // all strings sit behind all lanterns
+  g.lanterns.forEach(drawLantern);
+  for (const s of g.sparks) {
+    const bob = calm.matches ? 0 : Math.sin(clock * 2.2 + s.seed) * 3;
+    glow(s.x, s.y + bob, 25, '222 255 120', s.wait > 0 ? .4 : .75);
+    oval(s.x, s.y + bob, 4.5, 4.5, '#f6ffc9');
+  }
+  g.trail.forEach(t => {
+    glow(t.x, t.y, 24, '255 214 110', .8);
+    oval(t.x, t.y, 6, 6, '#fff3b8');
+  });
+  if (mode !== 'title') drawFly(g.fly);
+  g.bats.forEach(drawBat);
+  for (const p of g.bits) {
+    ctx.globalAlpha = clamp(p.life / p.max, 0, 1);
+    oval(p.x, p.y, p.to ? 6 : 3, p.to ? 6 : 3, p.color || '#fff3b8');
+    ctx.globalAlpha = 1;
+  }
+  ctx.font = '400 24px "Yusei Magic", ui-rounded, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.lineWidth = 5;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#071b1d';
+  for (const n of g.notes) {
+    ctx.globalAlpha = clamp(n.life * 2.5, 0, 1);
+    ctx.fillStyle = n.bad ? '#e3b3f7' : '#e9ff8f';
+    ctx.strokeText(n.text, n.x, n.y);
+    ctx.fillText(n.text, n.x, n.y);
+    ctx.globalAlpha = 1;
+  }
+  if (mode === 'playing' && pointer.id !== null && pointer.touch) {
+    ctx.strokeStyle = '#fff1dc88';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(pointer.sx, pointer.sy, 48 / scale, 0, 7); ctx.stroke();
+    oval(pointer.x, pointer.y, 19 / scale, 19 / scale, '#fff1dc66');
+  }
+}
+
+function put(id, text) { if ($(id).textContent !== text) $(id).textContent = text; }
+function drawHud() {
+  const g = game, secs = Math.ceil(g.left);
+  put('lit', `${mode === 'title' ? 0 : g.lanterns.filter(l => l.got === l.need).length} / ${NEEDS.length}`);
+  put('secs', secs + 's');
+  put('score', g.score.toLocaleString());
+  if ($('time').value !== g.left) $('time').value = g.left;
+  $('night').classList.toggle('late', secs <= 15);
+}
+
+// ---------- Loop ----------
+let last = 0, owed = 0;
+function frame(t) {
+  requestAnimationFrame(frame);
+  const dt = Math.min((t - last) / 1000, .1);
+  last = t;
+  if (mode === 'playing') {
+    owed += dt;
+    while (owed >= STEP && mode === 'playing') { owed -= STEP; update(STEP); }
+  } else owed = 0;
+  if (mode !== 'paused' && !(calm.matches && mode !== 'playing')) animate(dt);
+  draw();
+  drawHud();
+}
+
+resize();
+newGame();
+game.lanterns.forEach((l, i) => { if (i % 2) l.got = l.need; });   // a few lit for the title screen
+if (calm.matches) game.lanterns.forEach(l => { l.glow = l.got / l.need; });
+new ResizeObserver(resize).observe(canvas.parentElement);
+requestAnimationFrame(t => { last = t; frame(t); });
+</script>
+</body>
+</html>
