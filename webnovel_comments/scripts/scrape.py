@@ -14,6 +14,7 @@ Setup: pip install playwright && playwright install chromium
 """
 import argparse, csv, json, random, re, sys, time
 from pathlib import Path
+from urllib.parse import urlparse
 
 BOOK = "7996858406002505"
 BASE = "https://m.webnovel.com"
@@ -28,6 +29,10 @@ TOTAL_CHAPTERS = 100
 
 class Stop(Exception):
     pass
+
+
+class Blocked(Exception):
+    """The site refused a chapter (403/429). Not saved as done, so a later run tries it again."""
 
 
 def nap(): time.sleep(random.uniform(3, 6))
@@ -51,11 +56,18 @@ class Session:
                                                          viewport={"width": 430, "height": 900})
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
         self.json_responses, self.bad_status = [], []
+        self.page_status = None  # status of the latest main page load, including reloads after a check page
+        self.blocked_data = []   # refused data requests to the site itself (not third-party ads/analytics)
         self.page.on("response", self._on_response)
         self.blocked_streak = 0
 
     def _on_response(self, r):
         try:
+            if r.request.is_navigation_request() and r.frame == self.page.main_frame:
+                self.page_status = r.status
+            if (r.status in (403, 429) and r.request.resource_type in ("xhr", "fetch")
+                    and (urlparse(r.url).hostname or "").endswith("webnovel.com")):
+                self.blocked_data.append((r.status, r.url))
             if r.status in (403, 429) and r.request.resource_type in ("document", "xhr", "fetch"):
                 self.bad_status.append((r.status, r.url))
             if "json" in (r.headers.get("content-type") or "") and r.status == 200:
@@ -73,17 +85,19 @@ class Session:
                 raise Stop("Check not cleared within 10 minutes.")
 
     def goto(self, url):
-        self.json_responses.clear(); self.bad_status.clear()
-        resp = self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        self.json_responses.clear(); self.bad_status.clear(); self.blocked_data.clear()
+        self.page_status = None
+        self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
         self.clear_check()
-        if resp is not None and resp.status in (403, 429) and "just a moment" not in self.page.title().lower():
+        refused = len(self.bad_status)
+        try: self.page.wait_for_load_state("networkidle", timeout=15000)
+        except Exception: pass
+        if self.page_status in (403, 429):
             self.blocked_streak += 1
         else:
             self.blocked_streak = 0
-        if self.blocked_streak >= 2 or len(self.bad_status) >= 3:
+        if self.blocked_streak >= 2 or refused >= 3:
             raise Stop(f"Repeated 403/429 responses: {self.bad_status[:3]}")
-        try: self.page.wait_for_load_state("networkidle", timeout=15000)
-        except Exception: pass
 
 
 # ---------- table of contents ----------
@@ -227,12 +241,16 @@ def collected(s):
 
 def scrape_chapter(s, n, cid, title, save_raw=False):
     s.goto(f"{BASE}/book/{BOOK}/{cid}/comments?orderType=1")
+    if s.page_status in (403, 429):
+        raise Blocked(f"chapter page returned {s.page_status}")
     try:
         nd = s.page.eval_on_selector("script#__NEXT_DATA__", "e=>JSON.parse(e.textContent)")
         s.json_responses.append(("__NEXT_DATA__", nd))
     except Exception: pass
     expand_all(s, collected)
     cs = collected(s)
+    if not cs and s.blocked_data:  # no comments because the request for them was refused, not because there are none
+        raise Blocked(f"no comments captured and data requests were refused: {s.blocked_data[:3]}")
     total = find_total(s.json_responses, s.page.inner_text("body"))
     if save_raw:
         RAW.mkdir(parents=True, exist_ok=True)
@@ -258,9 +276,14 @@ def run_chapters(pw, nums, probe=False):
                 try:
                     res = scrape_chapter(s, n, cid, title, save_raw=probe)
                     f.write_text(json.dumps(res, ensure_ascii=False, indent=1), "utf-8")
+                    f.with_suffix(".failed").unlink(missing_ok=True)
                     flag = "" if res["page_total"] in (None, res["captured"]) else f"  (page says {res['page_total']})"
                     print(f"chapter {n}: {res['captured']} captured{flag}"); break
-                except Stop: raise
+                except Stop as e:
+                    f.with_suffix(".failed").write_text(str(e), "utf-8"); raise
+                except Blocked as e:  # don't press on a block; leave the chapter for a later run
+                    print(f"chapter {n} blocked: {e}. Marked as failed; the next run will try it again.")
+                    f.with_suffix(".failed").write_text(str(e), "utf-8"); break
                 except Exception as e:
                     print(f"chapter {n} attempt {attempt+1} failed: {e}")
                     if attempt == 2:
@@ -306,6 +329,8 @@ def main():
                 run_chapters(pw, [1, 2, 56])
                 sample = []
                 for n in (1, 2, 56):
+                    if not (PROG / f"chapter_{n:03d}.json").exists():
+                        print(f"chapter {n}: not captured, see above"); continue
                     sample += json.loads((PROG / f"chapter_{n:03d}.json").read_text("utf-8"))["rows"]
                 for r in sample[:10]: print(json.dumps(r, ensure_ascii=False))
                 print("\nTest done. Review the above, then run without --test to continue.")
